@@ -1,0 +1,12 @@
+{
+  "name": "kenway-acceptance",
+  "version": "1.0.0",
+  "description": "Kenway 货物验收单批量生成工具",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}
