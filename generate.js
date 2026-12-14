@@ -136,7 +136,37 @@ async function generate(payload) {
       wb.removeWorksheet(wb.worksheets[wb.worksheets.length - 1].id);
     }
     const templateWs = wb.worksheets[0];
-    const existingNames = new Set([templateWs.name]);
+
+    // ⚠️ 关键：冻结原始模板快照，fillSheet 污染 templateWs 后仍然能 clone 干净的模板
+    const snap = {
+      rowCount: templateWs.rowCount,
+      colCount: templateWs.columnCount,
+      rows: [],   // [{ height, cells: [{ value, style }] }]
+      merges: [], // ['C4:D4', 'F4:G4', ...]
+      cols: templateWs.columns.map(c => ({ width: c.width, hidden: c.hidden })),
+      tabColor: templateWs.tabColor,
+    };
+    for (let r = 1; r <= snap.rowCount; r++) {
+      const srcRow = templateWs.getRow(r);
+      const cells = [];
+      for (let c = 1; c <= snap.colCount; c++) {
+        const srcCell = srcRow.getCell(c);
+        cells.push({ value: srcCell.value, style: srcCell.style });
+      }
+      snap.rows.push({ height: srcRow.height, hidden: srcRow.hidden, cells });
+    }
+    const mergesObj = templateWs._merges || {};
+    const mergeRanges = Array.isArray(mergesObj) ? mergesObj : Object.values(mergesObj);
+    for (const m of mergeRanges) snap.merges.push(m);
+
+    // 清空 templateWs 上模板自带的数据（让第一张 sheet 从干净状态开始）
+    for (let r = 1; r <= snap.rowCount; r++) {
+      const row = templateWs.getRow(r);
+      for (let c = 1; c <= snap.colCount; c++) row.getCell(c).value = null;
+      row.commit();
+    }
+
+    const existingNames = new Set();
     let firstDone = false;
 
     for (const sd of sheetsData) {
@@ -161,30 +191,53 @@ async function generate(payload) {
 
       let ws;
       if (!firstDone) {
-        templateWs.name = sheetName;
+        // 第一张 sheet：直接用 templateWs，但先把冻结的快照复制回去
         ws = templateWs;
-        firstDone = true;
-      } else {
-        ws = wb.addWorksheet(sheetName, { properties: {}, views: [], cols: templateWs.columns });
-        // 复制行（exceljs 没有内置 clone worksheet，手动复制模板所有内容）
-        for (let r = 1; r <= templateWs.rowCount; r++) {
-          const srcRow = templateWs.getRow(r);
+        ws.name = sheetName;
+        // 先清空再从快照复制（确保不是被 fillSheet 污染过的）
+        for (let r = 1; r <= snap.rowCount; r++) {
           const dstRow = ws.getRow(r);
-          dstRow.height = srcRow.height;
-          for (let c = 1; c <= templateWs.columnCount; c++) {
-            const srcCell = srcRow.getCell(c);
+          dstRow.height = snap.rows[r-1].height;
+          dstRow.hidden = snap.rows[r-1].hidden;
+          for (let c = 1; c <= snap.colCount; c++) {
             const dstCell = dstRow.getCell(c);
-            dstCell.value = srcCell.value;
-            if (srcCell.style) dstCell.style = srcCell.style;
+            dstCell.value = snap.rows[r-1].cells[c-1].value;
+            dstCell.style = snap.rows[r-1].cells[c-1].style;
           }
           dstRow.commit();
         }
-        // 复制合并单元格（exceljs 4.x 的 _merges 是对象不是数组）
-        const mergesObj = templateWs._merges || {};
-        const mergeRanges = Array.isArray(mergesObj) ? mergesObj : Object.values(mergesObj);
-        for (const merge of mergeRanges) {
-          ws.mergeCells(merge);
+        // 复制列宽
+        for (let i = 0; i < snap.cols && i < ws.columns.length; i++) {
+          if (snap.cols[i]) { ws.getColumn(i+1).width = snap.cols[i].width; ws.getColumn(i+1).hidden = snap.cols[i].hidden; }
         }
+        firstDone = true;
+      } else {
+        // 后续 sheet：全新创建 → 从快照复制所有行、样式、合并、列宽
+        ws = wb.addWorksheet(sheetName);
+        // 先把 templateWs 已有的 merges 清一下（addWorksheet 可能继承了引用）
+        // 然后逐行从快照复制
+        for (let r = 1; r <= snap.rowCount; r++) {
+          const dstRow = ws.getRow(r);
+          dstRow.height = snap.rows[r-1].height;
+          dstRow.hidden = snap.rows[r-1].hidden;
+          for (let c = 1; c <= snap.colCount; c++) {
+            const dstCell = dstRow.getCell(c);
+            dstCell.value = snap.rows[r-1].cells[c-1].value;
+            dstCell.style = snap.rows[r-1].cells[c-1].style;
+          }
+          dstRow.commit();
+        }
+        // 复制合并单元格
+        for (const merge of snap.merges) {
+          try { ws.mergeCells(merge); } catch(e) { /* 已合并过则跳过 */ }
+        }
+        // 复制列宽
+        for (let i = 0; i < snap.cols; i++) {
+          const col = ws.getColumn(i+1);
+          if (snap.cols[i]) { col.width = snap.cols[i].width; col.hidden = snap.cols[i].hidden; }
+        }
+        // tab 颜色
+        if (snap.tabColor) ws.tabColor = snap.tabColor;
       }
 
       fillSheet(ws, customer, addr, orderNo, earliest, parsed, specDefault);
