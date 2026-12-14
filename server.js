@@ -112,7 +112,7 @@ const server = http.createServer(async (req, res) => {
           const local = Buffer.alloc(30);
           local.writeUInt32LE(0x04034b50, 0);
           local.writeUInt16LE(20, 4);
-          local.writeUInt16LE(0, 6);
+          local.writeUInt16LE(0x0800, 6);  // UTF-8 文件名标志
           local.writeUInt16LE(0, 8);
           local.writeUInt16LE(dosTime, 10);
           local.writeUInt16LE(dosDay, 12);
@@ -126,7 +126,7 @@ const server = http.createServer(async (req, res) => {
           cd.writeUInt32LE(0x02014b50, 0);
           cd.writeUInt16LE(20, 4);
           cd.writeUInt16LE(20, 6);
-          cd.writeUInt16LE(0, 8);
+          cd.writeUInt16LE(0x0800, 8);  // UTF-8 文件名标志
           cd.writeUInt16LE(0, 10);
           cd.writeUInt16LE(dosTime, 12);
           cd.writeUInt16LE(dosDay, 14);

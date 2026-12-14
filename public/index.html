@@ -420,23 +420,25 @@ function orderToSheetName(orderNo) {
 }
 
 async function handleFile(file) {
-  showStatus('正在解析文件...', 'info');
+  showStatus('📖 正在读取文件...', 'info');
   const buf = await file.arrayBuffer();
+  showStatus('🔍 正在解析数据...', 'info');
   const wb = XLSX.read(buf, { type: 'array', cellDates: false });
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
 
   // 按 (客户, 订单号) 分组 —— 收所有发货日期明细
   const groups = {};
+  let skipRows = 0;
   for (let i = 2; i < rows.length; i++) {
     const row = rows[i];
-    if (!row[0]) continue;
+    if (!row[0]) { skipRows++; continue; }
     const orderNo = String(row[0] || '').trim();
     const shipDate = parseDate(row[1]);
     const customer = String(row[11] || '').trim();
     const rawCode = String(row[13] || '').trim();
     const qty = row[14];
-    if (!customer || !orderNo) continue;
+    if (!customer || !orderNo) { skipRows++; continue; }
     const key = customer + '||' + orderNo;
     if (!groups[key]) groups[key] = [];
     groups[key].push({ shipDate, code: rawCode, productName: codeToProduct(rawCode), qty });
@@ -446,16 +448,25 @@ async function handleFile(file) {
   const companyMap = {};
   for (const [key, allItems] of Object.entries(groups)) {
     const [customer, orderNo] = key.split('||');
-    // 按发货日期排序 → 取最早日期
     allItems.sort((a,b) => a.shipDate - b.shipDate);
     const earliest = allItems[0].shipDate;
     if (!companyMap[customer]) companyMap[customer] = [];
     companyMap[customer].push({ orderNo, earliest, allItems });
   }
-
-  // 每个客户内部按最早日期排序
   for (const c of Object.keys(companyMap)) {
     companyMap[c].sort((a,b) => a.earliest - b.earliest);
+  }
+
+  const companyCount = Object.keys(companyMap).length;
+  let sheetCount = 0, itemCount = 0;
+  for (const c of Object.keys(companyMap)) {
+    sheetCount += companyMap[c].length;
+    itemCount += companyMap[c].reduce((a,s) => a + s.allItems.length, 0);
+  }
+
+  if (!companyCount) {
+    showStatus('❌ 解析失败：文件里没有有效的销售记录行', 'error');
+    return;
   }
 
   parsed = { companyMap };
@@ -465,7 +476,9 @@ async function handleFile(file) {
   document.getElementById('configCard').classList.remove('hidden');
   document.getElementById('previewCard').classList.remove('hidden');
   document.getElementById('generateArea').classList.remove('hidden');
-  showStatus('文件解析完成，请检查配置与预览', 'success');
+
+  // 详细反馈
+  showStatus(`✅ 解析完成！共 ${rows.length - 2 - skipRows} 条有效记录 → ${companyCount} 家公司 → ${sheetCount} 个订单 → ${itemCount} 条产品明细`, 'success');
 }
 
 function renderConfigTable(customers) {
