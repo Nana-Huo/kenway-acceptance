@@ -179,8 +179,10 @@ async function generate(payload) {
           }
           dstRow.commit();
         }
-        // 复制合并单元格
-        for (const merge of templateWs._merges || []) {
+        // 复制合并单元格（exceljs 4.x 的 _merges 是对象不是数组）
+        const mergesObj = templateWs._merges || {};
+        const mergeRanges = Array.isArray(mergesObj) ? mergesObj : Object.values(mergesObj);
+        for (const merge of mergeRanges) {
           ws.mergeCells(merge);
         }
       }
