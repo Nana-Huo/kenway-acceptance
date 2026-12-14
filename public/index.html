@@ -559,37 +559,29 @@ async function generate() {
     fill.style.width = '70%';
     status.textContent = '📦 后端正在打包 ZIP...';
 
-    // data.files 里有每个 xlsx 的路径，让后端打包
-    const firstFile = data.files[0].file;
-    const outDir = firstFile.substring(0, firstFile.replace(/\\/g,'/').lastIndexOf('/'));
-    const zipPath = outDir.replace(/\//g, '\\') + '\\货物验收单-批量生成.zip';
+    // data.files[0].file → 用 path.dirname 跨平台取目录
+    const firstFile = data.files[0].file.replace(/\\/g, '/');
+    const outDir = firstFile.substring(0, firstFile.lastIndexOf('/'));
 
-    // 2. 打包 ZIP
+    // 2. 打包 ZIP（zipPath 后端自己决定）
     const r2 = await fetch('/api/zip', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dir: outDir, zipPath })
+      body: JSON.stringify({ dir: outDir })
     });
     const zipData = await r2.json();
     if (!zipData.ok) throw new Error(zipData.error || '打包失败');
 
     fill.style.width = '100%';
 
-    // 3. 下载 ZIP
-    const dlUrl = `/files/${encodeURIComponent(zipPath)}`;
-    const a = document.createElement('a');
-    a.href = dlUrl;
-    a.download = '货物验收单-批量生成.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
+    // 3. 下载 ZIP（只提供按钮，不自动下载，避免生成两个）
+    const dlUrl = `/files/${encodeURIComponent(zipData.zipPath)}`;
     status.className = 'status show status-success';
-    status.textContent = `✅ 成功生成 ${companies.length} 家公司 · ${totalSheets} 个订单，已自动下载！`;
+    status.textContent = `✅ 成功生成 ${companies.length} 家公司 · ${totalSheets} 个订单！共 ${zipData.fileCount} 个 xlsx 文件。`;
     document.getElementById('downloadSection').classList.add('show');
     document.getElementById('downloadBtn').onclick = () => {
-      const b = document.createElement('a');
-      b.href = dlUrl; b.download = '货物验收单-批量生成.zip';
-      b.click();
+      const a = document.createElement('a');
+      a.href = dlUrl; a.download = '货物验收单-批量生成.zip';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
     };
 
   } catch (err) {

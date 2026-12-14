@@ -85,13 +85,17 @@ const server = http.createServer(async (req, res) => {
     req.on('data', c => body += c);
     req.on('end', () => {
       try {
-        const { dir, zipPath } = JSON.parse(body);
-        // 收集目录下所有文件
+        const { dir } = JSON.parse(body);
+        if (!dir || !fs.existsSync(dir)) throw new Error('目录不存在: ' + dir);
+        // zipPath 后端自己决定（跨平台）
+        const zipPath = path.join(os.tmpdir(), `kenway-${Date.now()}.zip`);
+        // 收集目录下所有 xlsx 文件
         const files = [];
         for (const f of fs.readdirSync(dir)) {
           const full = path.join(dir, f);
-          if (fs.statSync(full).isFile()) files.push({ name: f, path: full });
+          if (fs.statSync(full).isFile() && f.endsWith('.xlsx')) files.push({ name: f, path: full });
         }
+        if (!files.length) throw new Error('目录下没有 xlsx 文件: ' + dir);
         // 写入 ZIP（最简实现：每个文件 local header + data + central directory + EOCD）
         const bufs = [];
         const centr = [];
@@ -105,21 +109,19 @@ const server = http.createServer(async (req, res) => {
           const crc = crc32(data);
           const size = data.length;
           const nameBuf = Buffer.from(f.name, 'utf-8');
-          // Local file header (30 bytes + name + extra)
           const local = Buffer.alloc(30);
-          local.writeUInt32LE(0x04034b50, 0);     // signature
-          local.writeUInt16LE(20, 4);              // version
-          local.writeUInt16LE(0, 6);               // flags
-          local.writeUInt16LE(0, 8);               // method (stored)
+          local.writeUInt32LE(0x04034b50, 0);
+          local.writeUInt16LE(20, 4);
+          local.writeUInt16LE(0, 6);
+          local.writeUInt16LE(0, 8);
           local.writeUInt16LE(dosTime, 10);
           local.writeUInt16LE(dosDay, 12);
           local.writeUInt32LE(crc >>> 0, 14);
-          local.writeUInt32LE(size, 18);           // compressed
-          local.writeUInt32LE(size, 22);           // uncompressed
+          local.writeUInt32LE(size, 18);
+          local.writeUInt32LE(size, 22);
           local.writeUInt16LE(nameBuf.length, 26);
-          local.writeUInt16LE(0, 28);              // extra len
+          local.writeUInt16LE(0, 28);
           bufs.push(local, nameBuf, data);
-          // Central directory header (46 bytes + name)
           const cd = Buffer.alloc(46);
           cd.writeUInt32LE(0x02014b50, 0);
           cd.writeUInt16LE(20, 4);
@@ -155,7 +157,7 @@ const server = http.createServer(async (req, res) => {
         eocd.writeUInt16LE(0, 20);
 
         fs.writeFileSync(zipPath, Buffer.concat([...bufs, cdBuf, eocd]));
-        jsonSend(res, 200, { ok: true, zipPath });
+        jsonSend(res, 200, { ok: true, zipPath, fileCount: files.length });
       } catch(e) { jsonSend(res, 500, { error: e.message }); }
     });
     return;
